@@ -20,6 +20,32 @@ describe('D-002A deployment boundary',()=>{
     expect(workflow).toContain('$PREVIEW_ORIGIN/health/ready');
   });
 
+  it('aligns the installer build environment with the read-only probe and migration child',()=>{
+    const installer=read('.github/workflows/preview-release-fence-once.yml');
+    const probe=read('.github/workflows/preview-prisma-probe.yml');
+    const buildBlock=(workflow:string)=>workflow.split('- name: Build reviewed code without operator credentials\n')[1].split('      - name:')[0];
+    const build=buildBlock(installer);
+    expect(build).toBe([
+      '        run: |',
+      '          build() { env -i PATH="$PATH" HOME="$HOME" pnpm "$@"; }',
+      '          build install --frozen-lockfile',
+      '          build rebuild',
+      '          build db:generate',
+      '          build lint',
+      '          build typecheck',
+      '          build test',
+      '          build build',
+      '',
+    ].join('\n'));
+    expect(buildBlock(probe)).toContain('env -i PATH="$PATH" HOME="$HOME" pnpm "$@"');
+    expect(read('pnpm-workspace.yaml')).toContain('verifyDepsBeforeRun: error');
+    expect(read('scripts/fence-migration-process.ts')).toContain('env:{PATH:env.PATH,HOME:env.HOME,DATABASE_URL:strictUrl}');
+    expect(installer).toContain('environment: bbb-preview-deploy');
+    expect(installer).toContain('github.run_attempt == 1');
+    expect(installer).toContain('run: node dist/scripts/install-preview-release-fence.js');
+    expect(installer).not.toMatch(/pull_request:|push:/);
+  });
+
   it('keeps runtime and deploy credentials separate in the Render contract',()=>{
     const render=read('render.yaml');
     expect(render).toContain('plan: starter');
