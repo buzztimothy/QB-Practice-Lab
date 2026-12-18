@@ -1,0 +1,37 @@
+name: Preview recovery environment read-only evidence
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/preview-recovery-environment-evidence.yml', 'scripts/preview-recovery-environment-evidence.py']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preview-recovery-environment-evidence.yml', 'scripts/preview-recovery-environment-evidence.py']
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/preview-recovery-environment-evidence.py --self-test
+  observe:
+    needs: fixtures
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Read recovery environment policy fields
+        run: python3 -I scripts/preview-recovery-environment-evidence.py
+        env:
+          GH_TOKEN: ${{ github.token }}
