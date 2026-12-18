@@ -5,6 +5,8 @@ import ssl
 import sys
 import unittest
 import urllib.request
+import urllib.error
+from unittest.mock import patch
 
 BASE = "https://api.github.com/repos/buzztimothy/QB-Practice-Lab/environments/bbb-preview-recovery"
 POLICIES = BASE + "/deployment-branch-policies?per_page=100&page=1"
@@ -12,6 +14,13 @@ POLICIES = BASE + "/deployment-branch-policies?per_page=100&page=1"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+class EvidenceUnavailable(Exception):
+    """Carry only a fixed endpoint label and bounded failure category."""
+    def __init__(self, stage, category):
+        self.stage = stage
+        self.category = category
+        super().__init__("read-only evidence unavailable")
 
 def reader(token):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
@@ -25,11 +34,24 @@ def reader(token):
             "Authorization": "Bearer " + token,
             "User-Agent": "practice-lab-recovery-evidence",
         })
-        with opener.open(req, timeout=15) as response:
-            data = response.read(1_000_001)
-            if response.status != 200 or len(data) > 1_000_000:
-                raise ValueError("invalid response")
-            return json.loads(data)
+        stage = "environment" if url == BASE else "branch_policies"
+        try:
+            with opener.open(req, timeout=15) as response:
+                data = response.read(1_000_001)
+                if response.status != 200:
+                    raise EvidenceUnavailable(stage, "unexpected_status")
+                if len(data) > 1_000_000:
+                    raise EvidenceUnavailable(stage, "response_too_large")
+                return json.loads(data)
+        except urllib.error.HTTPError as error:
+            # Never print the exception, URL, headers, response body or token.
+            code = error.code
+            category = "http_" + str(code) if type(code) is int and 300 <= code <= 599 else "unexpected_status"
+            raise EvidenceUnavailable(stage, category) from None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise EvidenceUnavailable(stage, "transport") from None
+        except (json.JSONDecodeError, UnicodeError):
+            raise EvidenceUnavailable(stage, "invalid_json") from None
     return get
 
 def observe(get):
@@ -97,6 +119,22 @@ class Fixtures(unittest.TestCase):
         for options in ({"policy_type": "tag"}, {"count": 2}):
             self.assertEqual(observe(self.fixture(**options))["main_branch_only"], "NOT_VERIFIED")
 
+    def test_bounded_http_diagnostics(self):
+        for url, stage, status in [(BASE, "environment", 403), (POLICIES, "branch_policies", 404)]:
+            error = urllib.error.HTTPError(url, status, "fake-sensitive-content", {}, None)
+            with patch.object(urllib.request.OpenerDirector, "open", side_effect=error):
+                with self.assertRaises(EvidenceUnavailable) as caught:
+                    reader("fake-sensitive-token")(url)
+                self.assertEqual((caught.exception.stage, caught.exception.category), (stage, "http_" + str(status)))
+                self.assertNotIn("fake-sensitive", str(caught.exception))
+
+    def test_bounded_transport_diagnostics(self):
+        with patch.object(urllib.request.OpenerDirector, "open", side_effect=urllib.error.URLError("fake-sensitive-content")):
+            with self.assertRaises(EvidenceUnavailable) as caught:
+                reader("fake-sensitive-token")(BASE)
+            self.assertEqual((caught.exception.stage, caught.exception.category), ("environment", "transport"))
+            self.assertNotIn("fake-sensitive", str(caught.exception))
+
     def test_invalid_environment(self):
         with self.assertRaises(ValueError):
             observe(lambda url: {"name": "unexpected"})
@@ -124,6 +162,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except EvidenceUnavailable as error:
+        print("RECOVERY_ENVIRONMENT_EVIDENCE_UNAVAILABLE")
+        print("endpoint=" + error.stage + " category=" + error.category)
+        sys.exit(1)
     except Exception:
         print("RECOVERY_ENVIRONMENT_EVIDENCE_UNAVAILABLE")
+        print("category=source_or_response_validation")
         sys.exit(1)
