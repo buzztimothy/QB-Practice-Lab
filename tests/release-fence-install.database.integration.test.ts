@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { assertDisposableTestDatabase } from '../scripts/database-target-guard.js';
-import { fenceMigration, installIntegrity, migrationFiles, validateLedger, verifyDatabaseIdle, verifyInstalled, type LedgerRow } from '../scripts/release-fence-install.js';
+import { fenceMigration, installIntegrity, migrationFiles, validateLedger, verifyDatabaseIdle, verifyInstalled, type LedgerRow } from './fixtures/release-fence-install.js';
 import { applyPreviewRuntimeGrants } from '../scripts/preview-runtime-grants.js';
 import { bootstrapCanonicalLab } from '../apps/student/persistence.js';
 import { withPreviewReleaseLock } from '../scripts/preview-release-lock.js';
@@ -59,14 +59,14 @@ suite('one-time migration on empty disposable deploy-role database',()=>{
         migrate(join(prismaRoot,'schema.prisma'));
       } else {
         // Isolate the dependency installation from the test runner's own node_modules.
-        // The same PATH/HOME-only build environment is used by the reviewed installer.
+        // Preserve the retired installer's PATH/HOME-only environment as a regression.
         for(const file of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml'])cpSync(file,join(root,file));
         execFileSync('pnpm',['install','--frozen-lockfile'],{
           cwd:root,env:{PATH:process.env.PATH,HOME:process.env.HOME},
           stdio:['ignore','pipe','pipe'],timeout:120_000,
         });
         // The URL was checked by assertDisposableTestDatabase before this suite.
-        // Execute the production migration wrapper, changing only its fixture cwd.
+        // Exercise the retained migration wrapper only on the disposable fixture.
         await runFenceMigration(url!,process.env,(command,args,options)=>spawn(command,args,{...options,cwd:root}));
       }
       await verifyInstalled(db,reviewed);
