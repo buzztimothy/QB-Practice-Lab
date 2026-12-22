@@ -2,7 +2,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { freezeConfirmation, migrationFiles, validateDispatch, validateIdleRuns, validateLedger, fenceMigration } from '../scripts/release-fence-install.js';
+import { migrationFiles, validateLedger, fenceMigration } from './fixtures/release-fence-install.js';
+import { freezeConfirmation, validateDispatch, validateIdleRuns } from '../scripts/preview-operator-guards.js';
 
 describe('one-time fence installer guards',()=>{
   let reviewedRoot:string;

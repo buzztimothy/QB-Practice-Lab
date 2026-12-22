@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { MigrationProcessError, runReadOnlyPrismaProbe, type MigrationFailure } from './fence-migration-process.js';
 import { strictPreviewDatabaseUrl } from './strict-preview-connection.js';
 import { requireGate } from './recovery-workflow.js';
-import { validateDispatch, validateIdleRuns } from './release-fence-install.js';
+import { validateDispatch, validateIdleRuns } from './preview-operator-guards.js';
 
 const failureExits:Record<MigrationFailure,number>={
   MIGRATION_SUBPROCESS_START_FAILED:11,

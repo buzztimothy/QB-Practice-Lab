@@ -1,5 +1,7 @@
 # One-time protected release-fence installation
 
+Audit record: the one-time installation succeeded in [run 50092607651](https://github.com/buzztimothy/QB-Practice-Lab/actions/runs/50092607651/job/154442564163) on December 17, 2026. The [retrospective reconciliation](https://github.com/buzztimothy/QB-Practice-Lab/issues/32#issuecomment-7913814502) matched all 31 application tables; it is not a contemporaneous baseline. Upon approved retirement, the workflow and executable installer are absent; the read-only probe and disposable migration regressions remain. The historical procedure below is retained as audit evidence only, not instructions to rerun. Retirement does not lift the freeze or authorize recovery or deployment.
+
 This temporary workflow installs only `202610220001_preview_release_fence` through Prisma's migration ledger. It cannot recover invitations, bootstrap canonical data or trigger Render. No new secrets, grants or runtime configuration are required.
 
 ## Approval and rollout order

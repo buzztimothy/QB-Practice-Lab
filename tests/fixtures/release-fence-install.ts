@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { requireGate } from './recovery-workflow.js';
+import { requireGate } from '../../scripts/recovery-workflow.js';
 
 export const fenceMigration = '202610220001_preview_release_fence';
-export const freezeConfirmation = 'ALL_OPERATORS_IDLE_FREEZE_UNTIL_VERIFIED';
 export interface LedgerRow {migration_name:string;checksum:string;finished_at:Date|null;rolled_back_at:Date|null}
 // Approved Git blob hashes and independently observed Preview ledger hashes.
 const historicalChecksums = new Map([
@@ -48,15 +47,6 @@ export function validateLedger(rows:LedgerRow[], files:MigrationFile[], installe
   }
   const pending=files.filter(f=>!rows.some(r=>r.migration_name===f.name));
   requireGate(installed ? pending.length===0 : pending.length===1 && pending[0].name===fenceMigration);
-}
-export function validateDispatch(env:NodeJS.ProcessEnv) {
-  requireGate(env.GITHUB_REPOSITORY==='buzztimothy/QB-Practice-Lab' && env.GITHUB_REF==='refs/heads/main');
-  requireGate(env.GITHUB_EVENT_NAME==='workflow_dispatch' && env.GITHUB_RUN_ATTEMPT==='1');
-  requireGate(/^[a-f0-9]{40}$/.test(env.APPROVED_SHA??'') && env.APPROVED_SHA===env.GITHUB_SHA);
-  requireGate(env.OPERATOR_FREEZE===freezeConfirmation);
-}
-export function validateIdleRuns(result:{total_count:number;workflow_runs:{id:number}[]},currentRun:string) {
-  requireGate(result.total_count===result.workflow_runs.length && result.workflow_runs.every(r=>String(r.id)===currentRun));
 }
 export async function verifyDatabaseIdle(tx:Prisma.TransactionClient) {
   // Application runtime stays available; unobservable operator sessions block.
