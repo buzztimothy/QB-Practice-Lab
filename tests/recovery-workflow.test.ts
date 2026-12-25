@@ -44,6 +44,32 @@ describe('protected recovery workflow',()=>{
     expect(()=>validateInventory({users:0,invitations:[{...old,status:'revoked'},{...old,id:'inv_new',recoveryId:'operation'}]},{id:'inv_new',operationId:'operation'})).not.toThrow();
     expect(()=>validateInventory({users:0,invitations:[old]},{id:'inv_new',operationId:'operation'})).toThrow();
   });
+  it('distinguishes journal, local, provider read, provider validation and integrity without exposing errors',()=>{
+    const source=readFileSync('scripts/run-preview-recovery-workflow.ts','utf8');
+    const start=source.indexOf('async preflight()');
+    const end=source.indexOf('async invokeCli()',start);
+    expect(start).toBeGreaterThan(-1);expect(end).toBeGreaterThan(start);
+    const preflight=source.slice(start,end);
+    const stages=[
+      "stage = 'ELIGIBILITY_JOURNAL';",
+      'requireGate(await db.invitationRecovery.count() === 0);',
+      "stage = 'ELIGIBILITY_LOCAL';",
+      'invitationId = await eligibility(db);',
+      "stage = 'ELIGIBILITY_PROVIDER_READ';",
+      'const inventory = await provider.inspect(recoveryScope.email);',
+      "stage = 'ELIGIBILITY_PROVIDER_STATE';",
+      'validateInventory(inventory);',
+      "stage = 'ELIGIBILITY_INTEGRITY';",
+      'before = await integrity(db);',
+    ];
+    let offset=-1;
+    for(const line of stages){const next=preflight.indexOf(line);expect(next).toBeGreaterThan(offset);offset=next;}
+    expect(preflight).not.toMatch(/console\.|provider\.revoke|provider\.create/);
+    expect(source).toContain("classification:'INSPECTION_REQUIRED_NO_RETRY'");
+  });
+  it('still rejects expired or revoked original invitations in the initial workflow',()=>{
+    for(const status of ['expired','revoked'])expect(()=>validateInventory({users:0,invitations:[{...old,status}]})).toThrow('RECOVERY_GATE_REJECTED');
+  });
   it('preflight never calls the CLI or post-mutation path',async()=>{
     const actions={preflight:vi.fn().mockResolvedValue(undefined),invokeCli:vi.fn(),postcheck:vi.fn()};
     await runRecoveryMode('preflight',actions);

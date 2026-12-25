@@ -50,10 +50,15 @@ try {
       let before = '', invitationId = '';
       await runRecoveryMode(mode, {
         async preflight() {
-          stage = 'ELIGIBILITY';
+          stage = 'ELIGIBILITY_JOURNAL';
           requireGate(await db.invitationRecovery.count() === 0);
+          stage = 'ELIGIBILITY_LOCAL';
           invitationId = await eligibility(db);
-          validateInventory(await provider.inspect(recoveryScope.email));
+          stage = 'ELIGIBILITY_PROVIDER_READ';
+          const inventory = await provider.inspect(recoveryScope.email);
+          stage = 'ELIGIBILITY_PROVIDER_STATE';
+          validateInventory(inventory);
+          stage = 'ELIGIBILITY_INTEGRITY';
           before = await integrity(db);
         },
         async invokeCli() {
