@@ -58,19 +58,41 @@ export function validateClerkIdentity(instance: {id:string;environmentType:strin
   requireGate(key.startsWith('pk_live_'));
   requireGate(Buffer.from(key.slice(8), 'base64').toString() === `${issuer.host}$`);
 }
+// Only fixed diagnostic categories may leave the protected workflow. Preserve
+// the original rejection semantics; never include provider data in the error.
+export type InventoryGateCode =
+  | 'USERS_PRESENT'
+  | 'ORIGINAL_MATCH'
+  | 'UNEXPECTED_INVITATION'
+  | 'ORIGINAL_NOT_PENDING'
+  | 'ORIGINAL_CORRELATION'
+  | 'PENDING_COUNT'
+  | 'PRIOR_CORRELATION'
+  | 'ORIGINAL_NOT_RETIRED'
+  | 'REPLACEMENT_MISMATCH';
+
+export class InventoryGateError extends Error {
+  constructor(readonly code: InventoryGateCode) {
+    super('RECOVERY_GATE_REJECTED');
+  }
+}
+function requireInventoryGate(condition: unknown, code: InventoryGateCode): asserts condition {
+  if (!condition) throw new InventoryGateError(code);
+}
 export function validateInventory(state:RecoveryProviderState, replacement?:{id:string;operationId:string}) {
-  requireGate(state.users === 0);
+  requireInventoryGate(state.users === 0, 'USERS_PRESENT');
   const old = state.invitations.filter(i => i.id === recoveryScope.oldInvitationId);
-  requireGate(old.length === 1 && old[0].email === recoveryScope.email);
-  requireGate(state.invitations.every(i => i.email === recoveryScope.email && ['pending','revoked','expired'].includes(i.status)));
+  requireInventoryGate(old.length === 1 && old[0].email === recoveryScope.email, 'ORIGINAL_MATCH');
+  requireInventoryGate(state.invitations.every(i => i.email === recoveryScope.email && ['pending','revoked','expired'].includes(i.status)), 'UNEXPECTED_INVITATION');
   if (!replacement) {
-    requireGate(old[0].status === 'pending' && !old[0].recoveryId);
-    requireGate(state.invitations.filter(i => i.status === 'pending').length === 1);
-    requireGate(!state.invitations.some(i => i.recoveryId));
+    requireInventoryGate(old[0].status === 'pending', 'ORIGINAL_NOT_PENDING');
+    requireInventoryGate(!old[0].recoveryId, 'ORIGINAL_CORRELATION');
+    requireInventoryGate(state.invitations.filter(i => i.status === 'pending').length === 1, 'PENDING_COUNT');
+    requireInventoryGate(!state.invitations.some(i => i.recoveryId), 'PRIOR_CORRELATION');
   } else {
-    requireGate(['revoked','expired'].includes(old[0].status));
+    requireInventoryGate(['revoked','expired'].includes(old[0].status), 'ORIGINAL_NOT_RETIRED');
     const pending = state.invitations.filter(i => i.status === 'pending');
-    requireGate(pending.length === 1 && pending[0].id === replacement.id && pending[0].recoveryId === replacement.operationId);
+    requireInventoryGate(pending.length === 1 && pending[0].id === replacement.id && pending[0].recoveryId === replacement.operationId, 'REPLACEMENT_MISMATCH');
   }
 }
 
