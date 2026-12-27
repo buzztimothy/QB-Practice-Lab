@@ -4,7 +4,7 @@ import { createClerkClient } from '@clerk/backend';
 import { ClerkInvitationRecoveryProvider } from '../apps/web/invitation-recovery-provider.js';
 import { recoveryConfiguration } from './preview-invitation-recovery.js';
 import { withPreviewReleaseLock } from './preview-release-lock.js';
-import { databaseIdentity, eligibility, integrity, recoveryScope, requireGate, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from './recovery-workflow.js';
+import { InventoryGateError, databaseIdentity, eligibility, integrity, recoveryScope, requireGate, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from './recovery-workflow.js';
 
 let prisma:PrismaClient|undefined;
 let stage = 'SOURCE';
@@ -93,7 +93,10 @@ try {
       });
   });
   console.log(JSON.stringify({success:true,mode,studentId:recoveryScope.studentId,classification:mode === 'preflight' ? 'PREFLIGHT_PASSED' : 'RECOVERY_VERIFIED'}));
-} catch {
+} catch (error) {
+  if (stage === 'ELIGIBILITY_PROVIDER_STATE' && error instanceof InventoryGateError) {
+    stage = `ELIGIBILITY_PROVIDER_STATE_${error.code}`;
+  }
   // Never print provider errors, child stdout, connection strings or request/response objects.
   console.error(JSON.stringify({success:false,status:'BLOCKED',stage,classification:'INSPECTION_REQUIRED_NO_RETRY'}));
   process.exitCode = 1;

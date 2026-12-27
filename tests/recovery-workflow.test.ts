@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { recoveryScope, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from '../scripts/recovery-workflow.js';
+import { InventoryGateError, recoveryScope, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from '../scripts/recovery-workflow.js';
 
 const sha='a'.repeat(40);
 const env={GITHUB_REPOSITORY:'buzztimothy/QB-Practice-Lab',GITHUB_REF:'refs/heads/main',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:sha,APPROVED_SHA:sha,RECOVERY_MODE:'preflight'};
@@ -66,6 +66,33 @@ describe('protected recovery workflow',()=>{
     for(const line of stages){const next=preflight.indexOf(line);expect(next).toBeGreaterThan(offset);offset=next;}
     expect(preflight).not.toMatch(/console\.|provider\.revoke|provider\.create/);
     expect(source).toContain("classification:'INSPECTION_REQUIRED_NO_RETRY'");
+    expect(source).toContain("stage === 'ELIGIBILITY_PROVIDER_STATE' && error instanceof InventoryGateError");
+    expect(source).toContain('stage = `ELIGIBILITY_PROVIDER_STATE_${error.code}`');
+  });
+  it('identifies each rejected initial inventory predicate without exposing provider values',()=>{
+    const cases = [
+      [{users:1,invitations:[old]}, 'USERS_PRESENT'],
+      [{users:0,invitations:[]}, 'ORIGINAL_MATCH'],
+      [{users:0,invitations:[old,{...old,id:'inv_other',status:'accepted'}]}, 'UNEXPECTED_INVITATION'],
+      [{users:0,invitations:[{...old,status:'expired'}]}, 'ORIGINAL_NOT_PENDING'],
+      [{users:0,invitations:[{...old,status:'revoked'}]}, 'ORIGINAL_NOT_PENDING'],
+      [{users:0,invitations:[{...old,recoveryId:'private-value'}]}, 'ORIGINAL_CORRELATION'],
+      [{users:0,invitations:[old,{...old,id:'inv_other'}]}, 'PENDING_COUNT'],
+      [{users:0,invitations:[old,{...old,id:'inv_other',status:'revoked',recoveryId:'private-value'}]}, 'PRIOR_CORRELATION'],
+    ] as const;
+    for (const [inventory,code] of cases) {
+      let failure:unknown;
+      try { validateInventory(inventory); } catch (error) { failure = error; }
+      expect(failure).toBeInstanceOf(InventoryGateError);
+      expect(failure).toMatchObject({message:'RECOVERY_GATE_REJECTED',code});
+      expect(JSON.stringify(failure)).not.toContain('private-value');
+    }
+  });
+  it('preserves replacement validation with bounded rejection categories',()=>{
+    const replacement={id:'inv_new',operationId:'operation'};
+    expect(()=>validateInventory({users:0,invitations:[old]},replacement)).toThrow(InventoryGateError);
+    expect(()=>validateInventory({users:0,invitations:[{...old,status:'revoked'}]},replacement)).toThrow(InventoryGateError);
+    expect(()=>validateInventory({users:0,invitations:[{...old,status:'expired'},{...old,id:'inv_new',recoveryId:'operation'}]},replacement)).not.toThrow();
   });
   it('still rejects expired or revoked original invitations in the initial workflow',()=>{
     for(const status of ['expired','revoked'])expect(()=>validateInventory({users:0,invitations:[{...old,status}]})).toThrow('RECOVERY_GATE_REJECTED');
