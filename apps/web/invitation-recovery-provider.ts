@@ -46,3 +46,35 @@ export class ClerkInvitationRecoveryProvider implements InvitationRecoveryProvid
     return result.id;
   }
 }
+
+/** Read-only evidence for a failed exact-original inventory match.
+ * Never use this diagnostic to authorize recovery. */
+export async function diagnoseOriginalInvitation(
+  clerk: Pick<ClerkClient, 'invitations'>, email: string, originalId: string,
+) {
+  const results = [];
+  for (const status of ['pending', 'accepted', 'revoked', 'expired'] as const) {
+    for (const source of ['email', 'id'] as const) {
+      try {
+        const page = await clerk.invitations.getInvitationList({
+          query: source === 'email' ? email : originalId, status, limit: 100,
+        });
+        if (!Number.isSafeInteger(page.totalCount) || page.totalCount !== page.data.length || page.data.length > 100) {
+          results.push({ status, source, outcome: 'INCOMPLETE' as const });
+          continue;
+        }
+        const original = page.data.filter(item => item.id === originalId);
+        const exact = original.filter(item => item.emailAddress.trim().toLowerCase() === email);
+        results.push({
+          status, source, outcome: 'COMPLETE' as const,
+          originalCount: original.length, exactMatchCount: exact.length,
+          exactStatusMatchCount: exact.filter(item => item.status === status).length,
+          correlationPresent: exact.some(item => Boolean(item.publicMetadata?.recoveryOperationId)),
+        });
+      } catch {
+        results.push({ status, source, outcome: 'UNAVAILABLE' as const });
+      }
+    }
+  }
+  return results;
+}

@@ -1,13 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 import { createClerkClient } from '@clerk/backend';
-import { ClerkInvitationRecoveryProvider } from '../apps/web/invitation-recovery-provider.js';
+import { ClerkInvitationRecoveryProvider, diagnoseOriginalInvitation } from '../apps/web/invitation-recovery-provider.js';
 import { recoveryConfiguration } from './preview-invitation-recovery.js';
 import { withPreviewReleaseLock } from './preview-release-lock.js';
 import { InventoryGateError, databaseIdentity, eligibility, integrity, recoveryScope, requireGate, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from './recovery-workflow.js';
 
 let prisma:PrismaClient|undefined;
 let stage = 'SOURCE';
+let originalInvitationEvidence: Awaited<ReturnType<typeof diagnoseOriginalInvitation>> | undefined;
 try {
   const env = process.env;
   const mode = workflowMode(env);
@@ -57,7 +58,14 @@ try {
           stage = 'ELIGIBILITY_PROVIDER_READ';
           const inventory = await provider.inspect(recoveryScope.email);
           stage = 'ELIGIBILITY_PROVIDER_STATE';
-          validateInventory(inventory);
+          try {
+            validateInventory(inventory);
+          } catch (error) {
+            if (mode === 'preflight' && error instanceof InventoryGateError && error.code === 'ORIGINAL_MATCH') {
+              originalInvitationEvidence = await diagnoseOriginalInvitation(clerk, recoveryScope.email, recoveryScope.oldInvitationId);
+            }
+            throw error;
+          }
           stage = 'ELIGIBILITY_INTEGRITY';
           before = await integrity(db);
         },
@@ -96,6 +104,10 @@ try {
 } catch (error) {
   if (stage === 'ELIGIBILITY_PROVIDER_STATE' && error instanceof InventoryGateError) {
     stage = `ELIGIBILITY_PROVIDER_STATE_${error.code}`;
+  }
+  // Emit only the bounded diagnostic at the outer failure boundary, never inside preflight.
+  if (stage === 'ELIGIBILITY_PROVIDER_STATE_ORIGINAL_MATCH' && originalInvitationEvidence !== undefined) {
+    console.error(JSON.stringify({ diagnostic: 'ORIGINAL_INVITATION_READ_ONLY', evidence: originalInvitationEvidence }));
   }
   // Never print provider errors, child stdout, connection strings or request/response objects.
   console.error(JSON.stringify({success:false,status:'BLOCKED',stage,classification:'INSPECTION_REQUIRED_NO_RETRY'}));
