@@ -12,7 +12,7 @@ describe('invitation recovery operator and provider boundary', () => {
   });
   it('uses complete bounded inventories and opaque metadata without returning provider secrets', async () => {
     const row={id:'inv_old',emailAddress:'A@Example.Test',status:'pending',publicMetadata:{},url:'private-url'};
-    const list=vi.fn().mockResolvedValueOnce({ totalCount:1,data:[row] }).mockResolvedValueOnce({ totalCount:0,data:[] });
+    const list=vi.fn().mockImplementation(async ({status}: {status:string}) => status === 'pending' ? {totalCount:1,data:[row]} : {totalCount:0,data:[]});
     const create=vi.fn().mockResolvedValue({ ...row,id:'inv_new',publicMetadata:{recoveryOperationId:'opaque-operation'} });
     const revoke=vi.fn().mockResolvedValue({url:'private-url'});
     const clerk={invitations:{getInvitationList:list,createInvitation:create,revokeInvitation:revoke},users:{getUserList:vi.fn().mockResolvedValue({totalCount:0,data:[]})}} as unknown as ClerkClient;
@@ -25,6 +25,34 @@ describe('invitation recovery operator and provider boundary', () => {
     await provider.revoke('inv_old'); expect(revoke).toHaveBeenCalledExactlyOnceWith('inv_old');
     list.mockResolvedValue({totalCount:101,data:[]});
     await expect(provider.inspect('a@example.test')).rejects.toThrow('Incomplete provider inventory');
+  });
+});
+
+describe('explicit status recovery inventory', () => {
+  const email = 'student@example.test';
+  const row = { id:'inv_syntheticExpired', emailAddress:email, status:'expired', publicMetadata:{}, url:'private-ticket' };
+  const empty = {totalCount:0,data:[]};
+  function fixture(list: ReturnType<typeof vi.fn>) {
+    const clerk = {invitations:{getInvitationList:list},users:{getUserList:vi.fn().mockResolvedValue(empty)}} as unknown as ClerkClient;
+    return new ClerkInvitationRecoveryProvider(clerk);
+  }
+  it('finds the exact expired original omitted by the default query, without weakening eligibility', async () => {
+    const list = vi.fn().mockImplementation(async ({status}: {status?:string}) => status === 'expired' ? {totalCount:1,data:[row]} : empty);
+    const result = await fixture(list).inspect(email);
+    expect(list).toHaveBeenCalledTimes(4);
+    for (const status of ['pending','accepted','revoked','expired']) expect(list).toHaveBeenCalledWith({query:email,status,limit:100});
+    expect(result).toEqual({users:0,invitations:[{id:row.id,email,status:'expired',recoveryId:undefined}]});
+    expect(JSON.stringify(result)).not.toContain('private-ticket');
+  });
+  it('rejects a missing page, wrong count, mismatched status and duplicate across status queries', async () => {
+    for (const bad of [{totalCount:1,data:[]},{totalCount:0,data:[row]},{totalCount:NaN,data:[]}]) {
+      const list = vi.fn().mockImplementation(async ({status}: {status:string}) => status === 'expired' ? bad : empty);
+      await expect(fixture(list).inspect(email)).rejects.toThrow('Incomplete provider inventory');
+    }
+    const wrong = vi.fn().mockImplementation(async ({status}: {status:string}) => status === 'pending' ? {totalCount:1,data:[row]} : empty);
+    await expect(fixture(wrong).inspect(email)).rejects.toThrow('Inconsistent provider inventory');
+    const duplicate = vi.fn().mockImplementation(async ({status}: {status:string}) => ['pending','expired'].includes(status) ? {totalCount:1,data:[{...row,status}]} : empty);
+    await expect(fixture(duplicate).inspect(email)).rejects.toThrow('Inconsistent provider inventory');
   });
 });
 
