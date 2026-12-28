@@ -8,6 +8,7 @@ import { InventoryGateError, databaseIdentity, eligibility, integrity, recoveryS
 
 let prisma:PrismaClient|undefined;
 let stage = 'SOURCE';
+let originalInvitationEvidence: Awaited<ReturnType<typeof diagnoseOriginalInvitation>> | undefined;
 try {
   const env = process.env;
   const mode = workflowMode(env);
@@ -61,8 +62,7 @@ try {
             validateInventory(inventory);
           } catch (error) {
             if (mode === 'preflight' && error instanceof InventoryGateError && error.code === 'ORIGINAL_MATCH') {
-              const evidence = await diagnoseOriginalInvitation(clerk, recoveryScope.email, recoveryScope.oldInvitationId);
-              console.error(JSON.stringify({ diagnostic: 'ORIGINAL_INVITATION_READ_ONLY', evidence }));
+              originalInvitationEvidence = await diagnoseOriginalInvitation(clerk, recoveryScope.email, recoveryScope.oldInvitationId);
             }
             throw error;
           }
@@ -104,6 +104,10 @@ try {
 } catch (error) {
   if (stage === 'ELIGIBILITY_PROVIDER_STATE' && error instanceof InventoryGateError) {
     stage = `ELIGIBILITY_PROVIDER_STATE_${error.code}`;
+  }
+  // Emit only the bounded diagnostic at the outer failure boundary, never inside preflight.
+  if (stage === 'ELIGIBILITY_PROVIDER_STATE_ORIGINAL_MATCH' && originalInvitationEvidence !== undefined) {
+    console.error(JSON.stringify({ diagnostic: 'ORIGINAL_INVITATION_READ_ONLY', evidence: originalInvitationEvidence }));
   }
   // Never print provider errors, child stdout, connection strings or request/response objects.
   console.error(JSON.stringify({success:false,status:'BLOCKED',stage,classification:'INSPECTION_REQUIRED_NO_RETRY'}));
