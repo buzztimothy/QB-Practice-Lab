@@ -1,7 +1,7 @@
 import type { ClerkClient } from '@clerk/backend';
 import { describe, expect, it, vi } from 'vitest';
 import { recoveryConfiguration, recoveryTarget } from '../scripts/preview-invitation-recovery.js';
-import { ClerkInvitationRecoveryProvider } from '../apps/web/invitation-recovery-provider.js';
+import { ClerkInvitationRecoveryProvider, diagnoseOriginalInvitation } from '../apps/web/invitation-recovery-provider.js';
 
 describe('invitation recovery operator and provider boundary', () => {
   const args = ['--student-id', 'student-a', '--confirm', 'student-a', '--old-invitation-id', 'inv_old'];
@@ -25,5 +25,32 @@ describe('invitation recovery operator and provider boundary', () => {
     await provider.revoke('inv_old'); expect(revoke).toHaveBeenCalledExactlyOnceWith('inv_old');
     list.mockResolvedValue({totalCount:101,data:[]});
     await expect(provider.inspect('a@example.test')).rejects.toThrow('Incomplete provider inventory');
+  });
+});
+
+describe('bounded original invitation evidence', () => {
+  it('checks all four statuses independently by email and original ID without leaking provider data', async () => {
+    const row = { id:'inv_private', emailAddress:'A@Example.Test', status:'expired',
+      publicMetadata:{ recoveryOperationId:'private-correlation' }, url:'private-ticket' };
+    const list = vi.fn().mockImplementation(async (params: { query:string; status:string }) => {
+      if (params.status === 'expired' && params.query === 'inv_private') return {totalCount:1,data:[row]};
+      if (params.status === 'revoked') return {totalCount:101,data:[]};
+      if (params.status === 'accepted') throw new Error('private-provider-error');
+      return {totalCount:0,data:[]};
+    });
+    const clerk = {invitations:{getInvitationList:list}} as unknown as ClerkClient;
+    const evidence = await diagnoseOriginalInvitation(clerk,'a@example.test','inv_private');
+    expect(list).toHaveBeenCalledTimes(8);
+    for (const status of ['pending','accepted','revoked','expired']) {
+      expect(list).toHaveBeenCalledWith({query:'a@example.test',status,limit:100});
+      expect(list).toHaveBeenCalledWith({query:'inv_private',status,limit:100});
+    }
+    expect(evidence).toContainEqual({status:'expired',source:'id',outcome:'COMPLETE',originalCount:1,exactMatchCount:1,exactStatusMatchCount:1,correlationPresent:true});
+    expect(evidence).toContainEqual({status:'expired',source:'email',outcome:'COMPLETE',originalCount:0,exactMatchCount:0,exactStatusMatchCount:0,correlationPresent:false});
+    expect(evidence.filter(item=>item.outcome==='INCOMPLETE')).toHaveLength(2);
+    expect(evidence.filter(item=>item.outcome==='UNAVAILABLE')).toHaveLength(2);
+    for (const secret of ['inv_private','a@example.test','A@Example.Test','private-correlation','private-ticket','private-provider-error']) {
+      expect(JSON.stringify(evidence)).not.toContain(secret);
+    }
   });
 });
