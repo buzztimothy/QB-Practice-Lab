@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 import { createClerkClient } from '@clerk/backend';
-import { ClerkInvitationRecoveryProvider } from '../apps/web/invitation-recovery-provider.js';
+import { ClerkInvitationRecoveryProvider, diagnoseOriginalInvitation } from '../apps/web/invitation-recovery-provider.js';
 import { recoveryConfiguration } from './preview-invitation-recovery.js';
 import { withPreviewReleaseLock } from './preview-release-lock.js';
 import { InventoryGateError, databaseIdentity, eligibility, integrity, recoveryScope, requireGate, runRecoveryMode, validateClerkIdentity, validateInventory, validatePriorRun, workflowMode } from './recovery-workflow.js';
@@ -57,7 +57,15 @@ try {
           stage = 'ELIGIBILITY_PROVIDER_READ';
           const inventory = await provider.inspect(recoveryScope.email);
           stage = 'ELIGIBILITY_PROVIDER_STATE';
-          validateInventory(inventory);
+          try {
+            validateInventory(inventory);
+          } catch (error) {
+            if (mode === 'preflight' && error instanceof InventoryGateError && error.code === 'ORIGINAL_MATCH') {
+              const evidence = await diagnoseOriginalInvitation(clerk, recoveryScope.email, recoveryScope.oldInvitationId);
+              console.error(JSON.stringify({ diagnostic: 'ORIGINAL_INVITATION_READ_ONLY', evidence }));
+            }
+            throw error;
+          }
           stage = 'ELIGIBILITY_INTEGRITY';
           before = await integrity(db);
         },
