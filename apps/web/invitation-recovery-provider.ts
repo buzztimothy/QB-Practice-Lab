@@ -22,15 +22,17 @@ export class ClerkInvitationRecoveryProvider implements InvitationRecoveryProvid
   async inspect(email: string): Promise<RecoveryProviderState> {
     const users = await this.clerk.users.getUserList({ emailAddress:[email], limit:1 });
     const rows = new Map<string, RecoveryProviderInvitation>();
-    // Default includes all non-revoked states; query revoked separately. Refuse
-    // oversized results instead of making decisions from an incomplete page.
-    for (const status of [undefined, 'revoked'] as const) {
+    // The default provider query omitted an expired invitation in protected
+    // preflight. Read every explicit status; reject incomplete or inconsistent
+    // observations rather than silently combining conflicting snapshots.
+    for (const status of ['pending', 'accepted', 'revoked', 'expired'] as const) {
       const page = await this.clerk.invitations.getInvitationList({ query:email, status, limit:100 });
-      if (page.totalCount > page.data.length) throw new Error('Incomplete provider inventory');
+      if (!Number.isSafeInteger(page.totalCount) || page.totalCount !== page.data.length || page.data.length > 100) throw new Error('Incomplete provider inventory');
       for (const item of page.data) {
         const normalized = item.emailAddress.trim().toLowerCase();
         if (normalized !== email) continue;
         if (!/^inv_[A-Za-z0-9]+$/.test(item.id)) throw new Error('Invalid provider identifier');
+        if (item.status !== status || rows.has(item.id)) throw new Error('Inconsistent provider inventory');
         const correlation = item.publicMetadata?.recoveryOperationId;
         rows.set(item.id, { id:item.id, email:normalized, status:item.status, recoveryId:typeof correlation === 'string' ? correlation : undefined });
       }
