@@ -60,4 +60,7 @@ jobs:
         run: |
           psql -h localhost -U postgres -d qb_fence_validation -v ON_ERROR_STOP=1 -c 'CREATE DATABASE qb_recovery_validation OWNER bbb_preview_deploy_lp'
           pnpm exec prisma migrate deploy
-          pnpm exec vitest run tests/invitation-recovery.database.integration.test.ts
+          # The fence fixture above retains NOLOGIN. Enable login only for the remaining isolated role test.
+          # The test derives both role URLs from the same disposable database URL.
+          psql -h localhost -U postgres -d qb_recovery_validation -v ON_ERROR_STOP=1 -c "ALTER ROLE bbb_preview_runtime_lp LOGIN PASSWORD 'disposable_deploy'"
+          RECOVERY_ROLE_VALIDATION=true pnpm exec vitest run tests/invitation-recovery.database.integration.test.ts
