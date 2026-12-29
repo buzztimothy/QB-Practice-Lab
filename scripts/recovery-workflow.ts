@@ -59,12 +59,13 @@ export function validateClerkIdentity(instance: {id:string;environmentType:strin
   requireGate(Buffer.from(key.slice(8), 'base64').toString() === `${issuer.host}$`);
 }
 // Only fixed diagnostic categories may leave the protected workflow. Preserve
-// the original rejection semantics; never include provider data in the error.
+// fail-closed rejection semantics; never include provider data in the error.
 export type InventoryGateCode =
   | 'USERS_PRESENT'
   | 'ORIGINAL_MATCH'
   | 'UNEXPECTED_INVITATION'
-  | 'ORIGINAL_NOT_PENDING'
+  | 'ORIGINAL_NOT_RECOVERABLE'
+  | 'EXPIRED_INVENTORY_CONFLICT'
   | 'ORIGINAL_CORRELATION'
   | 'PENDING_COUNT'
   | 'PRIOR_CORRELATION'
@@ -85,10 +86,14 @@ export function validateInventory(state:RecoveryProviderState, replacement?:{id:
   requireInventoryGate(old.length === 1 && old[0].email === recoveryScope.email, 'ORIGINAL_MATCH');
   requireInventoryGate(state.invitations.every(i => i.email === recoveryScope.email && ['pending','revoked','expired'].includes(i.status)), 'UNEXPECTED_INVITATION');
   if (!replacement) {
-    requireInventoryGate(old[0].status === 'pending', 'ORIGINAL_NOT_PENDING');
+    const status = old[0].status;
+    requireInventoryGate(status === 'pending' || status === 'expired', 'ORIGINAL_NOT_RECOVERABLE');
     requireInventoryGate(!old[0].recoveryId, 'ORIGINAL_CORRELATION');
-    requireInventoryGate(state.invitations.filter(i => i.status === 'pending').length === 1, 'PENDING_COUNT');
+    requireInventoryGate(state.invitations.filter(i => i.status === 'pending').length === (status === 'pending' ? 1 : 0), 'PENDING_COUNT');
     requireInventoryGate(!state.invitations.some(i => i.recoveryId), 'PRIOR_CORRELATION');
+    // Expiry is a narrowly scoped exception: no other invitation may coexist.
+    requireInventoryGate(status !== 'expired' || state.invitations.length === 1, 'EXPIRED_INVENTORY_CONFLICT');
+    return status;
   } else {
     requireInventoryGate(['revoked','expired'].includes(old[0].status), 'ORIGINAL_NOT_RETIRED');
     const pending = state.invitations.filter(i => i.status === 'pending');

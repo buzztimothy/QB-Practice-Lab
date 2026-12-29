@@ -74,8 +74,8 @@ describe('protected recovery workflow',()=>{
       [{users:1,invitations:[old]}, 'USERS_PRESENT'],
       [{users:0,invitations:[]}, 'ORIGINAL_MATCH'],
       [{users:0,invitations:[old,{...old,id:'inv_other',status:'accepted'}]}, 'UNEXPECTED_INVITATION'],
-      [{users:0,invitations:[{...old,status:'expired'}]}, 'ORIGINAL_NOT_PENDING'],
-      [{users:0,invitations:[{...old,status:'revoked'}]}, 'ORIGINAL_NOT_PENDING'],
+      [{users:0,invitations:[{...old,status:'revoked'}]}, 'ORIGINAL_NOT_RECOVERABLE'],
+      [{users:0,invitations:[{...old,status:'expired'},{...old,id:'inv_other',status:'revoked'}]}, 'EXPIRED_INVENTORY_CONFLICT'],
       [{users:0,invitations:[{...old,recoveryId:'private-value'}]}, 'ORIGINAL_CORRELATION'],
       [{users:0,invitations:[old,{...old,id:'inv_other'}]}, 'PENDING_COUNT'],
       [{users:0,invitations:[old,{...old,id:'inv_other',status:'revoked',recoveryId:'private-value'}]}, 'PRIOR_CORRELATION'],
@@ -94,8 +94,25 @@ describe('protected recovery workflow',()=>{
     expect(()=>validateInventory({users:0,invitations:[{...old,status:'revoked'}]},replacement)).toThrow(InventoryGateError);
     expect(()=>validateInventory({users:0,invitations:[{...old,status:'expired'},{...old,id:'inv_new',recoveryId:'operation'}]},replacement)).not.toThrow();
   });
-  it('still rejects expired or revoked original invitations in the initial workflow',()=>{
-    for(const status of ['expired','revoked'])expect(()=>validateInventory({users:0,invitations:[{...old,status}]})).toThrow('RECOVERY_GATE_REJECTED');
+  it('accepts only the uncorrelated exact expired original with no other invitations or users',()=>{
+    const expired={...old,status:'expired'};
+    expect(validateInventory({users:0,invitations:[expired]})).toBe('expired');
+    expect(validateInventory({users:0,invitations:[old]})).toBe('pending');
+    for(const state of [
+      {users:1,invitations:[expired]}, {users:0,invitations:[]},
+      {users:0,invitations:[{...expired,id:'inv_wrong'}]}, {users:0,invitations:[expired,expired]},
+      {users:0,invitations:[{...expired,email:'wrong@example.test'}]},
+      {users:0,invitations:[{...expired,recoveryId:'previous'}]},
+      ...['pending','expired','revoked','accepted','unknown'].map(status=>({users:0,invitations:[expired,{...old,id:'inv_other',status}]})),
+      {users:0,invitations:[{...expired,status:'revoked'}]}, {users:0,invitations:[{...expired,status:'accepted'}]},
+    ]) expect(()=>validateInventory(state)).toThrow('RECOVERY_GATE_REJECTED');
+  });
+  it('rechecks original status before invoking the CLI',()=>{
+    const source=readFileSync('scripts/run-preview-recovery-workflow.ts','utf8');
+    const check='requireGate(initialStatus !== undefined && validateInventory(await provider.inspect(recoveryScope.email)) === initialStatus);';
+    expect(source).toContain('initialStatus = validateInventory(inventory);');
+    expect(source.indexOf(check)).toBeGreaterThan(source.indexOf('async invokeCli()'));
+    expect(source.indexOf(check)).toBeLessThan(source.indexOf("stage = 'RECOVERY_CLI';"));
   });
   it('preflight never calls the CLI or post-mutation path',async()=>{
     const actions={preflight:vi.fn().mockResolvedValue(undefined),invokeCli:vi.fn(),postcheck:vi.fn()};

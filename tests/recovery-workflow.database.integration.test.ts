@@ -25,6 +25,14 @@ db('recovery workflow read-only and preservation gates',()=>{
     expect(await integrity(prisma)).toBe(before);expect(await prisma.invitationRecovery.count()).toBe(journal);
     await expect(eligibility(prisma,'inv_wrong')).rejects.toThrow();
   });
+  it('preflights an exact expired original without creating a journal or changing preserved rows',async()=>{
+    const before=await integrity(prisma), journal=await prisma.invitationRecovery.count();
+    await runRecoveryMode('preflight',{
+      preflight:async()=>{await eligibility(prisma);expect(journal).toBe(0);expect(validateInventory({users:0,invitations:[{id:recoveryScope.oldInvitationId,email:recoveryScope.email,status:'expired'}]})).toBe('expired');},
+      invokeCli:async()=>{throw new Error('Mutation in preflight');},postcheck:async()=>{throw new Error('Unexpected postcheck');},
+    });
+    expect(await integrity(prisma)).toBe(before);expect(await prisma.invitationRecovery.count()).toBe(journal);
+  });
   it('detects control-student and canonical drift',async()=>{
     const before=await integrity(prisma);
     await prisma.runtimeStudent.create({data:{id:recoveryScope.controlId,displayName:'Disposable control',status:'INVITED'}});
