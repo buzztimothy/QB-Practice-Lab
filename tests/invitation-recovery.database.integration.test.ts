@@ -65,6 +65,23 @@ db('durable invitation recovery',()=>{
     expect(await f.service().recover(f.target)).toEqual(result); // Historical retry never starts new recovery.
   });
 
+  it('reconciles an already expired original in the disposable service without revoking or duplicating a replacement',async()=>{
+    const f=await fixture(),control=await fixture(),before=await p.runtimeStudent.findUnique({where:{id:control.id}}),digest=await sourceDigest();
+    f.rows[0].status='expired';
+    const result=await f.service().recover(f.target);
+    expect(result).toMatchObject({success:true,status:'COMPLETED',phase:'COMPLETED'});
+    expect(f.revoke).not.toHaveBeenCalled();expect(f.create).toHaveBeenCalledOnce();
+    const j=await f.journal();
+    expect(j.oldProviderInvitationId).toBe(f.old);expect(j.replacementProviderInvitationId).toBe(f.rows[1].id);expect(j.completedAt).not.toBeNull();
+    expect(f.rows[0].status).toBe('expired');
+    expect(f.rows.filter(row=>row.status==='pending')).toEqual([{id:f.rows[1].id,email:f.email,status:'pending',recoveryId:j.id}]);
+    expect(await p.previewInvitation.findUnique({where:{id:f.invitation.id}})).toMatchObject({providerInvitationId:f.rows[1].id,status:'SENT',studentId:f.id,email:f.email});
+    expect(await f.service().recover(f.target)).toEqual(result);
+    expect(f.revoke).not.toHaveBeenCalled();expect(f.create).toHaveBeenCalledOnce();
+    await noLifecycle(f.id);await noLifecycle(control.id);
+    expect(await p.runtimeStudent.findUnique({where:{id:control.id}})).toEqual(before);expect(await sourceDigest()).toBe(digest);
+  });
+
   it('blocks exchange throughout interrupted recovery, and concurrent invocations make one create',async()=>{
     const f=await fixture();let release!:()=>void;const wait=new Promise<void>(resolve=>{release=resolve;});
     const original=f.revoke.getMockImplementation()!;
