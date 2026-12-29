@@ -49,6 +49,7 @@ try {
   stage = 'RELEASE_LOCK';
   await withPreviewReleaseLock(db,config.databaseUrl,mode === 'execute' ? 'recovery' : 'preflight',async () => {
       let before = '', invitationId = '';
+      let initialStatus: ReturnType<typeof validateInventory>;
       await runRecoveryMode(mode, {
         async preflight() {
           stage = 'ELIGIBILITY_JOURNAL';
@@ -59,7 +60,7 @@ try {
           const inventory = await provider.inspect(recoveryScope.email);
           stage = 'ELIGIBILITY_PROVIDER_STATE';
           try {
-            validateInventory(inventory);
+            initialStatus = validateInventory(inventory);
           } catch (error) {
             if (mode === 'preflight' && error instanceof InventoryGateError && error.code === 'ORIGINAL_MATCH') {
               originalInvitationEvidence = await diagnoseOriginalInvitation(clerk, recoveryScope.email, recoveryScope.oldInvitationId);
@@ -76,7 +77,7 @@ try {
           await eligibility(db);
           requireGate(await db.invitationRecovery.count() === 0 && await integrity(db) === before);
           validateClerkIdentity(await clerk.instance.get(), await clerk.domains.list(), env);
-          validateInventory(await provider.inspect(recoveryScope.email));
+          requireGate(initialStatus !== undefined && validateInventory(await provider.inspect(recoveryScope.email)) === initialStatus);
           stage = 'RECOVERY_CLI';
           const childEnv = {...env};
           delete childEnv.GH_TOKEN; delete childEnv.GITHUB_TOKEN;
